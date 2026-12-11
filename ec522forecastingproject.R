@@ -201,8 +201,171 @@ write_csv(monthly, "results/tables/monthly_data.csv")
 
 # ---- 4. Exploratory plots ----
 
+# turn the table into a time series (tsibble) so fpp3 functions work
+monthly_ts <- monthly %>%
+  mutate(month = yearmonth(month)) %>%     # date-time -> "2007 Jan" style month
+  as_tsibble(index = month)
+
+# 4a. Time plot: the whole series
+p_time <- autoplot(monthly_ts, wind_mw) +
+  labs(y = "Average wind generation (MW)", x = NULL) + theme_minimal()
+print(p_time)
+ggsave("results/figures/fig_time_plot.png", p_time, width = 7, height = 3.5)
+
+# 4b. Seasonal plot: one line per year, Jan-Dec
+p_season <- gg_season(monthly_ts, wind_mw) +
+  labs(y = "Average wind generation (MW)", x = NULL) + theme_minimal()
+print(p_season)
+ggsave("results/figures/fig_seasonal.png", p_season, width = 7, height = 3.5)
+
+# 4c. STL decomposition: splits the series into trend + seasonal + leftover
+p_stl <- monthly_ts %>%
+  model(STL(wind_mw ~ season(window = "periodic"))) %>%
+  components() %>%
+  autoplot() + theme_minimal()
+print(p_stl)
+ggsave("results/figures/fig_stl.png", p_stl, width = 7, height = 5)
+
+# 4d. ACF: how much each month is correlated with past months
+p_acf <- monthly_ts %>% ACF(wind_mw, lag_max = 36) %>% autoplot() + theme_minimal()
+print(p_acf)
+ggsave("results/figures/fig_acf.png", p_acf, width = 7, height = 3)
+
+# 4e. Yearly averages: to find exactly when the drop happens
+monthly_ts %>%
+  as_tibble() %>%
+  group_by(year = year(month)) %>%
+  summarise(wind_mw = round(mean(wind_mw)), cap_bpat_mw = round(mean(cap_bpat_mw))) %>%
+  print(n = 25)
+
+# 4f. Dummies for the 2017-2019 decline (farms likely leaving BPA's grid)
+monthly_ts <- monthly_ts %>%
+  mutate(transition = as.numeric(year(month) %in% 2017:2018),   # 1 in 2017-2018, else 0
+         post_break = as.numeric(year(month) >= 2019))          # 1 from 2019 on, else 0
+
+monthly_ts %>% as_tibble() %>% count(transition, post_break)    # CHECK: 144 / 24 / 70 months
+
 # ---- 5. Models ----
+
+# 5a. Lag every predictor 6 months (known at forecast time for horizons 1, 3, 6)
+model_ts <- monthly_ts %>%
+  mutate(across(c(hydro_mw, load_mw, wind_speed_kt, gas_price, cap_bpat_mw),
+                ~ lag(.x, 6), .names = "{.col}_l6")) %>%
+  filter(!is.na(hydro_mw_l6)) %>%
+  mutate(across(c(hydro_mw_l6, load_mw_l6, cap_bpat_mw_l6), ~ .x / 1000))   # MW -> GW, helps the optimizer
+nrow(model_ts)   # CHECK: 232 (238 minus 6)
+
+# 5b. Four models, all on log(wind) because seasonal swings grow with the level
+fits <- model_ts %>% model(
+  snaive = SNAIVE(log(wind_mw)),                     # benchmark: same month last year
+  ets    = ETS(log(wind_mw)),                        # exponential smoothing, picked by AICc
+  arima  = ARIMA(log(wind_mw)),                      # seasonal ARIMA, picked by AICc
+  dynreg = ARIMA(log(wind_mw) ~ hydro_mw_l6 + load_mw_l6 + wind_speed_kt_l6 +
+                   gas_price_l6 + cap_bpat_mw_l6 + transition + post_break)   # regression + ARIMA errors
+)
+
+fits                                            # shows which ETS / ARIMA versions were chosen
+tidy(fits %>% select(dynreg))                   # dynreg coefficients
+write_csv(tidy(fits), "results/tables/model_coefficients.csv")
+
+
 
 # ---- 6. Cross-validation + Diebold–Mariano ----
 
+
+# 6a. Set up rolling windows
+n          <- nrow(model_ts)                 # 232 months
+eval_start <- n - ceiling(0.2 * n) + 1       # first month of the last 20%
+window     <- 120                            # rolling window length (months)
+
+# window ends: early enough that a 6-step forecast reaches eval_start, up to 1 month before the end
+ids <- (eval_start - 6 - window + 1):(n - 1 - window + 1)
+
+train_cv <- model_ts %>%
+  slide_tsibble(.size = window, .step = 1) %>%   # every 120-month window, labelled by .id
+  filter(.id %in% ids)
+
+# the 6 months after each window (lagged predictors are already known at the origin)
+test_cv <- map_dfr(ids, function(i) {
+  end <- i + window - 1
+  model_ts %>% as_tibble() %>% slice((end + 1):min(end + 6, n)) %>% mutate(.id = as.integer(i))
+}) %>% as_tsibble(index = month, key = .id)
+
+length(ids)   # CHECK: number of forecast origins (should be 52)
+
+# 6b. Fit the 4 models in every window (slow: a few minutes)
+cv_fits <- train_cv %>% model(
+  snaive = SNAIVE(log(wind_mw)),
+  ets    = ETS(log(wind_mw)),
+  arima  = ARIMA(log(wind_mw)),
+  dynreg = ARIMA(log(wind_mw) ~ hydro_mw_l6 + load_mw_l6 + wind_speed_kt_l6 +
+                   gas_price_l6 + cap_bpat_mw_l6 + transition + post_break)
+)
+
+# 6c. Forecast 1-6 months ahead, label the horizon, keep evaluation months + h = 1, 3, 6
+cv_fc <- cv_fits %>%
+  forecast(new_data = test_cv) %>%
+  group_by(.id, .model) %>%
+  mutate(h = row_number()) %>%
+  ungroup() %>%
+  as_fable(response = "wind_mw", distribution = wind_mw) %>%
+  filter(month >= model_ts$month[eval_start], h %in% c(1, 3, 6))
+
+# 6d. Accuracy by model and horizon
+cv_acc <- cv_fc %>%
+  accuracy(model_ts,
+           measures = list(RMSE = RMSE, MAE = MAE, MASE = MASE, Winkler95 = winkler_score),
+           by = c(".model", "h")) %>%
+  arrange(h, RMSE)
+
+print(cv_acc)
+write_csv(cv_acc, "results/tables/cv_accuracy.csv")
+
+# 6e. Forecast errors for each model, origin and horizon
+cv_err <- cv_fc %>%
+  as_tibble() %>%
+  select(.id, .model, h, month, .mean) %>%                        # .mean = point forecast (MW)
+  left_join(model_ts %>% as_tibble() %>% select(month, wind_mw), by = "month") %>%
+  mutate(error = wind_mw - .mean)                                 # actual minus forecast
+
+# 6f. Diebold-Mariano: is ETS significantly more accurate than SNAIVE? (squared-error loss)
+dm_results <- map_dfr(c(1, 3, 6), function(hh) {
+  e <- cv_err %>%
+    filter(h == hh) %>%
+    select(.id, .model, error) %>%
+    pivot_wider(names_from = .model, values_from = error)        # one column of errors per model
+  test <- forecast::dm.test(e$ets, e$snaive, h = hh, power = 2, alternative = "less")
+  tibble(h = hh, DM_stat = unname(test$statistic), p_value = test$p.value)
+})
+
+print(dm_results)
+write_csv(dm_results, "results/tables/dm_test.csv")
+
 # ---- 7. Final forecast ----
+
+# 7a. Refit ETS on the full sample (ETS needs no lagged predictors, so it can use all 238 months)
+final_fit <- monthly_ts %>% model(ets = ETS(log(wind_mw)))
+report(final_fit)                                     # chosen ETS form + smoothing parameters
+
+# 7b. Forecast 6 months ahead with 80% and 95% intervals
+final_fc <- final_fit %>% forecast(h = 6)
+
+final_tbl <- final_fc %>%
+  hilo(level = c(80, 95)) %>%                         # add interval columns
+  unpack_hilo(c(`80%`, `95%`)) %>%                    # split each into lower / upper
+  as_tibble() %>%
+  transmute(month = as.character(month), h = row_number(),
+            forecast_mw = round(.mean),
+            lo80 = round(`80%_lower`), hi80 = round(`80%_upper`),
+            lo95 = round(`95%_lower`), hi95 = round(`95%_upper`))
+
+print(final_tbl)
+write_csv(final_tbl, "results/tables/final_forecast.csv")
+
+# 7c. Plot: recent history + forecast fan
+p_fc <- final_fc %>%
+  autoplot(monthly_ts %>% filter(year(month) >= 2019), level = c(80, 95)) +
+  labs(y = "Average wind generation (MW)", x = NULL) + theme_minimal()
+print(p_fc)
+ggsave("results/figures/fig_final_forecast.png", p_fc, width = 7, height = 3.5)
+
