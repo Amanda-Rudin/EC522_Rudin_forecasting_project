@@ -1,0 +1,22 @@
+# EC 522 Forecasting Project — BPA wind generation
+# Runs everything: raw data (data/raw) -> results (results/)
+
+# ---- 0. Setup ----
+library(tidyverse); library(readxl); library(lubridate); library(fpp3)
+
+dir.create("results/figures", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/tables",  recursive = TRUE, showWarnings = FALSE)
+
+# ---- 1. BPA data: combine 20 files -> monthly wind, hydro, thermal, load ----
+
+# ---- 2. Predictors: wind speed, gas price, installed capacity ----
+
+# ---- 3. Merge + lag predictors ----
+
+# ---- 4. Exploratory plots ----
+
+# ---- 5. Models ----
+
+# ---- 6. Cross-validation + Diebold–Mariano ----
+
+# ---- 7. Final forecast ----

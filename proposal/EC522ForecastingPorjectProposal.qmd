@@ -1,0 +1,50 @@
+---
+title: "EC522 Forecasting Project Proposal"
+format: html
+editor: visual
+---
+
+## **Forecasting PNW Wind Power Generation**
+
+***Target Variable***
+
+My target variable is the average monthly wind generation in the Bonneville Power Administration (BPA) grid area, in monthly average MW. In plain language, this is the amount of energy produced from wind in the BPA grid area.
+
+***Who Wants the Forecast***
+
+A specific decision-maker who might want this forecast would be a power operations planner for BPA. Bonneville Power Administration is a federal agency under the US Department of Energy that sells wholesale electricity from 31 federal dams along the Columbia and Snake rivers, as well as electricity from one nuclear power plant in Washington. While BPA doesn't directly make or sell wind power, it is still important to BPA for two reasons. The first is that wind power will need to travel on BPA's lines to get to its buyers, but, more importantly, BPA is in charge of balancing all electricity on their energy grid. Electricity is hard to store, so supply must equal demand at all times. When wind power supply swings, BPA must cover that imbalance, which is usually done by adjusting dam power. This forecast would help inform their decisions regarding how much backup hydro power to schedule 1-6 months out and how much power to buy and sell from and to other power grids.
+
+***Data Source***
+
+BPA publishes a data set every year titled "Data for BPA Balancing Authority Total Load, Wind Gen, Wind Forecast, Solar Gen, Solar Forecast, Hydro, Thermal, and Net Interchange". This data is published on the BPA government site, and is public and free to use. I downloaded every year's data separately and combined them into one data frame.
+
+***Frequency and Sample***
+
+My data source records my target variable every five minutes, from 2007-01-01 00:00:00 UTC to 2026-11-05 23:55:00 UTC. There are 1878924 observations. I will be averaging the data to monthly frequency. The data does not have any major gaps (beyond daylight savings time shifts). COVID is not expected to cause a major issue in my data since electricity output is driven by weather and installed capacity, not economic activity. COVID is also unlikely to lower wind energy demand, as wind is one of the cheapest energy sources to run, so it will be one of the last sources to get cut. While energy production does drop after \~2017, this is not due to any data issues and likely caused by wind farms moving out of BPA's region or something similar.
+
+***Forecast Horizon***
+
+My forecast horizons will be 1, 3, and 6 months ahead. I am going to average my data out to monthly frequency, so these horizons fit the frequency I will be working with. It's also a realistic horizon to be used, as decisions are likely made this far out regarding the power grid.
+
+***Candidate Predictors***
+
+One candidate predictor is wind speed in the Columbia Gorge, because wind turbine output directly depends on wind speed. A possible source for this is the National Oceanic and Atmospheric Administration's National Center for Environmental Information, which produces hourly station data which I will average to monthly frequency. Another predictor candidate is natural gas prices, because cheap gas makes wind power less competitive. A source for this data could be FRED as they have a dedicated series for this. A final predictor candidate is installed wind capacity, as the amount of turbines that exist directly affects the amount of wind energy produced. A source for this is the US Energy Information Administration's data containing an inventory of every US power generator.
+
+***Time Series Plot***
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+#| fig-cap: "Average monthly wind generation in the BPA Balancing Authority, 2007–2026."
+#| fig-height: 3
+
+library(readr); library(ggplot2)
+
+bpa_monthly <- read_csv("~/Desktop/Econ Classes/ec522/Forecasting-Project/bpa_wind_monthly.csv")
+
+ggplot(bpa_monthly, aes(month, wind_mw)) +
+  geom_line() +
+  labs(x = NULL, y = "Average generation (MW)") +
+  theme_minimal()
+```

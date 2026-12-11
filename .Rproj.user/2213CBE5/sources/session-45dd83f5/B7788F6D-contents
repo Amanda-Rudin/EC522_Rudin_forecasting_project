@@ -1,0 +1,2 @@
+printf ".Rproj.user/\n.Rhistory\n.RData\n.DS_Store\nresults/tables/*combined*.csv\n" > .gitignore
+cat .gitignore
