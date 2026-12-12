@@ -21,16 +21,30 @@ acc   <- read_csv("results/tables/cv_accuracy.csv")
 dm    <- read_csv("results/tables/dm_test.csv")
 fc    <- read_csv("results/tables/final_forecast.csv")
 coefs <- read_csv("results/tables/model_coefficients.csv")
+cover <- read_csv("results/tables/cv_coverage.csv")
 ```
 
 # Executive summary {.unnumbered}
 
-<!-- WRITE THIS LAST. Max 1 page. Plain language, no jargon. Cover:
-- The problem: forecasting monthly wind generation on BPA's grid so a power operations planner can schedule backup hydro 1-6 months ahead
-- The forecast: ~581 MW in Nov 2026, ~470 MW in Jan 2027 (the winter low), ~970 MW in Apr 2027
-- How uncertain it is: 80% ranges e.g. Apr 2027 = 637-1,357 MW. Wind is weather-driven, so plan backup for the low end
-- The model, non-technically: ETS = tracks the current level and the usual seasonal pattern, giving more weight to recent months
-- Main caveats: (1) BPA wind fell ~half over 2017-2019 while capacity stayed flat, likely farms leaving BPA's grid; another shift like that would break the forecast; (2) ETS beat the simple "same month last year" benchmark but not by a statistically significant margin -->
+## The Problem
+
+The forecasting problem at hand is forecasting monthly wind generation on BPA's grid in the PNW. The goal is to enable a power planner to schedule backup hydro power 1 to 6 months in advance, if needed. 
+
+## The Forecast
+
+The forecasts produced are 581 MW of wind power in November 2026, 470 MW in January 2027, and 970 MW in April 2027.
+
+## Uncertainty 
+
+My forecasts are very uncertain. The 80% confidence ranges are very wide, and get wider at farther horizons. In April 2027, the low of the interval is 640 MW and the high is 1,360 MW. Another thing to note when it comes to uncertainty is that wind electricity is largely influenced by wind speed and weather, which are both hard to predict months in advance. Due to this, I would advise anyone using this forecast to be conservative and plan backup hydro or other electricity in the case that the low end of the interval is realized. 
+
+## The Model
+
+The model I chose to use for my final forecast was ETS, which tracks the current level and seasonal patterns. 
+
+## Caveats
+
+The main caveat of my forecast are that BPA wind fell sharply over 2017-2019 while capacity stayed the same, implying that wind farms left BPA's grid. My forecasts are susceptible to another shock like this one. Another important caveat is that, while ETS did beat the simple benchmark model used, it did not beat it in a statistically significant way.
 
 ```{r}
 #| fig-cap: "Wind generation since 2019 and the forecast for Nov 2026 – Apr 2027 (shaded: 80% and 95% ranges)."
@@ -65,7 +79,7 @@ Wind speed data comes from a dataset downloaded from the Iowa Environmental Meso
 
 Natural gas price data came from the US Energy Information Administration, downloaded on the FRED website. The specific data series used is the Henry Hub Natural Gas Spot Price (MHHNGSP). This data is public and free to download, and is published as the nominal US dollars per million British thermal units. The data I downloaded spanned from Jan 2007 till Oct 2026.
 
-My final data set was from the US Energy Information Administration. The data set used was the Form EIA-860M (October 2026 edition), Preliminary Monthly Electric Generator Inventory. This data set was used to gain information on installed wind capacity for the BPA grid. I used the Operating and Retired sheets for Oregon and Washington to identify wind generators coded to BPA's grid, and I built an approximation for monthly capacity by adding up the capacity of the individual generators. The units for this data set are the individual wind generators. This data set was public to use and free to dowload from the EIA site, and the data covers Jan 2007 through Oct 2026.
+My final data set was from the US Energy Information Administration. The data set used was the Form EIA-860M (October 2026 edition), Preliminary Monthly Electric Generator Inventory. This data set was used to gain information on installed wind capacity for the BPA grid. I used the Operating and Retired sheets for Oregon and Washington to identify wind generators coded to BPA's grid, and I built an approximation for monthly capacity by adding up the capacity of the individual generators. The units for this data set are nameplate capacity in MW. This data set was public to use and free to download from the EIA site, and the data covers Jan 2007 through Oct 2026.
 
 ## Data Transformations and Unusual Events 
 
@@ -92,7 +106,7 @@ To account for this drastic decline in the wind levels, I added two dummy variab
 include_graphics("results/figures/fig_time_plot.png")
 ```
 
-Wind generation in MW grows steeply till around 2013, the flattens out. It decreases from around 2017 to 2019, and has stayed at that new lower level since.
+Wind generation in MW grows steeply till around 2013, then flattens out. It decreases from around 2017 to 2019, and has stayed at that new lower level since.
 
 ```{r}
 #| fig-cap: "Seasonal plot: each line is one year."
@@ -156,9 +170,9 @@ This model forecasts each month as the same month one year prior (the seasonal p
 
 ## ETS
 
-ETS forecasts using the trend and seasonal pattern, which are both updated over time. R selected ETS (A,N,A) meaning additive errors, no trend, and additive seasonality in logs. This model is useful here because it can adjust for new levels, like the level change in 2017-2019.
+ETS forecasts using the level and seasonal pattern, which are both updated over time. R selected ETS (A,N,A) meaning additive errors, no trend, and additive seasonality in logs. This model is useful here because it can adjust for new levels, like the level change in 2017-2019.
 
-##ARIMA
+## ARIMA
 
 ARIMA forecasts using differences, past values of the target variable, and past values of the errors. R chose ARIMA(0,1,3)(2,0,0)[12]. This means there are 2 seasonal autoregressive terms (uses the target variable one and two seasonal periods prior), 0 seasonal differences, 0 seasonal error lags. On top of this, there is 1 non-seasonal difference, 0 non-seasonal autoregressive terms, and 3 non-seasonal error lags. R chose this model as the model with the lowest AICc which balances both fit and complexity.
 
@@ -170,22 +184,34 @@ I used the log of wind on the left to account for the increase in the size of th
 
 The coefficients that are statistically significant from the ARIMA model at the 95% confidence level are ar1 (first lag of the error term) with an estimate of 0.413, and sar1 (first seasonal lag of the error) with an estimate of 0.278. The coefficients that are statistically significant from the regression variables are hydro (in GW, only significant at 90% confidence) with an estimate of -0.023, wind speed (knots) at -0.077, capacity (in GW) with an estimate of 0.414, the transition dummy with an estimate of -0.273, and the post 2019 dummy with an estimate of -0.758.
 
-The coefficients that are not statistically significant at the 95% level are sar2 (from ARIMA, second seasonal lag of the error term), and load (in GW) with an estimate 0.067m gas prices (USD per million British thermal units) with an estimate of -0.007.
+The coefficients that are not statistically significant at the 95% level are sar2 (from ARIMA, second seasonal lag of the error term), and load (in GW) with an estimate 0.067, gas prices (USD per million British thermal units) with an estimate of -0.007.
 
 
 
 # Evaluation
 
-<!-- Design: rolling 120-month window (why: BPA's wind changed so much that old data says little about today; 120 months keeps pre- and post-break data in every window). 52 forecast origins; evaluation period = last 20% of sample (Dec 2022 - Oct 2026, 47 months per horizon). Each window: fit all 4 models, forecast 1-6 ahead, keep h = 1, 3, 6 -->
+## Design
+
+My evaluation uses a 120-month rolling window (120 month to ensure that pre and post 2017-2019 appear in even the latest windows, and rolling to account for BPA's wind energy production changing so drastically). The evaluation period used was the last 20% of the sample, which was from Dec 2022 to Oct 2026. This creates 52 forecast origins. For each origin, all models were re-estimated and used to forecast 1, 3, and 6 months ahead. These forecasts were then scored. 
+
 
 ```{r}
 acc %>%
-  select(Model = .model, h, RMSE, MAE, MASE, Winkler95) %>%
-  kable(digits = c(0, 0, 0, 0, 2, 0),
-        caption = "Cross-validation accuracy by model and horizon (lower is better). Winkler95 scores the 95% intervals.")
+  select(Model = .model, h, RMSE, MAE, MASE) %>%
+  kable(digits = c(0, 0, 0, 0, 2),
+        caption = "Cross-validation accuracy by model and horizon (lower is better).")
+
+cover %>%
+  select(Model = .model, h, `80% coverage` = cover80, `95% coverage` = cover95) %>%
+  kable(digits = 2,
+        caption = "Interval coverage: share of actual values inside the 80% and 95% prediction intervals (ideal: 0.80 and 0.95).")
 ```
 
-<!-- Interpret: ETS best at every horizon on all metrics, incl. intervals. Dynreg 2nd at h=3,6 and beats benchmark: predictors add little once level + seasonality are known. ARIMA worse than SNAIVE at h=3,6. SNAIVE identical across h (always uses last year's same month). MASE < 1 for all -->
+RMSE and MAE are the average forecast errors in MW. MASE is a model's MAE divided by the MAE of a seasonal naive model in the training window (where below 1 means smaller errors in the training window than the naive model). This table shows that ETS is the best overall, with the lowest RMSE at every horizon and very low MAE and MASE at every horizon as well (not always winning, but always one of the smaller ones). We can see that the dynamic regression was not a winning model, only consistently beating SNAIVE on RMSE, but losing on MAE and MASE at longer horizons. This tells us that all of our added variables did not improve the simplicity of using level and seasonality that ETS has. The seasonal naive was not a winning model, with the highest RMSE at h = 1 and the second highest RMSE at h = 3 and h = 6. At h = 3 and h = 6, the MASE for ARIMA is worse than SNAIVE (our benchmark).
+
+The coverage table shows the percent of the actual values that landed inside each models 80% and 95% intervals. Here, a perfect score would be 0.80 and 0.95, respectively. Below these numbers means our intervals are too narrow, and above them means our intervals are too wide. ETS is well calibrated and ranges from 0.81 to 0.87 for 80%, and from 0.94 to 0.98 for 95%. ARIMA is also well calibrated. Dynamic regression's intervals are too narrow at the 95%, being 0.87 to 0.91. SNAIVE's intervals are too wide, consistently being above 0.8 for 80% and being 1 for 95%. 
+
+
 
 ```{r}
 dm %>%
@@ -194,11 +220,11 @@ dm %>%
         caption = "Diebold–Mariano test, ETS vs seasonal naive (squared-error loss). H1: ETS more accurate.")
 ```
 
-<!-- Interpret: negative stat = ETS has smaller errors at every h, but not significant at 5% (p = 0.16, 0.10, 0.06); significant at 10% only at h=6. Low power with 47 evaluation months. Weak evidence ETS is better, strongest at 6 months -->
+The DM test compares the accuracy of ETS against the accuracy of SNAIVE (using squared errors). H0 is that both models are equally accurate. The DM stat is negative at every horizon, meaning ETS' errors were smaller at every horizon (the DM stat subtracts the SNAIVE's errors from ETS' errors). It is important to note that none of the p-values are below 0.05, meaning none of the DM test stats are statistically significant at the 95% confidence level. This test give us weak evidence that ETS is a better forecasting model for this series than SNAIVE.
 
 # Final forecast
 
-<!-- Refit ETS on the full sample (238 months), forecast Nov 2026 - Apr 2027. Describe: winter low in Jan, rising into spring. Intervals wide and lopsided upward (logs; wind can't go below zero). What the planner should do with it -->
+To create my final forecast, I refit ETS on the entire sample. Then, I forecast November 2026 through April 2027. My h = 1 forecast is 581 MW, h = 3 is 470 MW, and h = 6 is 970 MW. These forecasts show uncertainty as my 80% confidence intervals are very wide (h = 6 goes from 637 to 1357). Using this forecast, my recommendation would be to play it safe and have backup hydro ready to go in case the low end of the interval becomes reality. 
 
 ```{r}
 fc %>%
@@ -209,16 +235,11 @@ fc %>%
 
 # Caveats
 
-<!-- - Another change in which farms are on BPA's grid would shift the level and the model wouldn't see it coming
-- EIA grid codes are current, so the capacity series can't capture farms leaving
-- ETS's advantage over the benchmark isn't statistically significant
-- Weather risk: intervals are wide by nature -->
+One main caveat is the fact that the capacity data only looks at wind farms that are currently connected to the BPA grid, so my data cannot capture farms that left the grid. Similar to this, if farms join or leave the grid this will be a sudden jump in the data, which my model cannot predict. Another important thing to note is that while ETS does beat SNAIVE at every horizon, this is not statistically significant at 95% confidence. A final caveat is that wind speeds are driven by weather, which can be hard to predict months in advance. 
 
 \newpage
 
 # Technical appendix {.unnumbered}
-
-<!-- Paste the report(final_fit) details (smoothing parameters) here in words or a table, plus anything extra -->
 
 ```{r}
 coefs %>%
