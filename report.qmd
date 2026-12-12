@@ -7,7 +7,7 @@ date: today
 format:
   pdf:
     number-sections: true
-    geometry: margin=1in
+    geometry: margin=0.5in
     fontsize: 11pt
 execute:
   echo: false
@@ -30,27 +30,17 @@ cover <- read_csv("results/tables/cv_coverage.csv")
 
 The forecasting problem at hand is forecasting monthly wind generation on BPA's grid in the PNW. The goal is to enable a power planner to schedule backup hydro power 1 to 6 months in advance, if needed. 
 
-## The Forecast
+## The Forecast and the Model
 
 The forecasts produced are 581 MW of wind power in November 2026, 470 MW in January 2027, and 970 MW in April 2027.
 
-## Uncertainty 
+The model I chose to use for my final forecast was ETS, which tracks the current level and seasonal patterns. 
+
+## Uncertainty and Caveats
 
 My forecasts are very uncertain. The 80% confidence ranges are very wide, and get wider at farther horizons. In April 2027, the low of the interval is 640 MW and the high is 1,360 MW. Another thing to note when it comes to uncertainty is that wind electricity is largely influenced by wind speed and weather, which are both hard to predict months in advance. Due to this, I would advise anyone using this forecast to be conservative and plan backup hydro or other electricity in the case that the low end of the interval is realized. 
 
-## The Model
-
-The model I chose to use for my final forecast was ETS, which tracks the current level and seasonal patterns. 
-
-## Caveats
-
 The main caveat of my forecast are that BPA wind fell sharply over 2017-2019 while capacity stayed the same, implying that wind farms left BPA's grid. My forecasts are susceptible to another shock like this one. Another important caveat is that, while ETS did beat the simple benchmark model used, it did not beat it in a statistically significant way.
-
-```{r}
-#| fig-cap: "Wind generation since 2019 and the forecast for Nov 2026 – Apr 2027 (shaded: 80% and 95% ranges)."
-#| out-width: "90%"
-include_graphics("results/figures/fig_final_forecast.png")
-```
 
 \newpage
 
@@ -102,7 +92,7 @@ To account for this drastic decline in the wind levels, I added two dummy variab
 
 ```{r}
 #| fig-cap: "Monthly average wind generation, BPA balancing authority, Jan 2007 – Oct 2026."
-#| out-width: "90%"
+#| out-width: "70%"
 include_graphics("results/figures/fig_time_plot.png")
 ```
 
@@ -110,7 +100,7 @@ Wind generation in MW grows steeply till around 2013, then flattens out. It decr
 
 ```{r}
 #| fig-cap: "Seasonal plot: each line is one year."
-#| out-width: "90%"
+#| out-width: "70%"
 include_graphics("results/figures/fig_seasonal.png")
 ```
 
@@ -118,7 +108,7 @@ The highest months for wind generation in MW are April through July, and lowest 
 
 ```{r}
 #| fig-cap: "STL decomposition into trend, seasonal and remainder components."
-#| out-width: "90%"
+#| out-width: "70%"
 include_graphics("results/figures/fig_stl.png")
 ```
 
@@ -126,7 +116,7 @@ The trend panel shows the increase in Wind MW through 2013, and the decline from
 
 ```{r}
 #| fig-cap: "Autocorrelation function of monthly wind generation."
-#| out-width: "90%"
+#| out-width: "70%"
 include_graphics("results/figures/fig_acf.png")
 ```
 
@@ -158,7 +148,7 @@ Capacity is how many wind turbines exist. The amount of wind energy produced dir
 
 ```{r}
 #| fig-cap: "Installed wind capacity: farms coded to BPA's grid vs all Oregon and Washington wind farms (EIA-860M)."
-#| out-width: "85%"
+#| out-width: "70%"
 include_graphics("results/figures/capacity_bpat_vs_orwa.png")
 ```
 
@@ -225,7 +215,11 @@ The DM test compares the accuracy of ETS against the accuracy of SNAIVE (using s
 # Final forecast
 
 To create my final forecast, I refit ETS on the entire sample. Then, I forecast November 2026 through April 2027. My h = 1 forecast is 581 MW, h = 3 is 470 MW, and h = 6 is 970 MW. These forecasts show uncertainty as my 80% confidence intervals are very wide (h = 6 goes from 637 to 1357). Using this forecast, my recommendation would be to play it safe and have backup hydro ready to go in case the low end of the interval becomes reality. 
-
+```{r}
+#| fig-cap: "Wind generation since 2019 and the forecast for Nov 2026 – Apr 2027 (shaded: 80% and 95% ranges)."
+#| out-width: "70%"
+include_graphics("results/figures/fig_final_forecast.png")
+```
 ```{r}
 fc %>%
   select(Month = month, h, Forecast = forecast_mw, `80% low` = lo80, `80% high` = hi80,

@@ -212,6 +212,11 @@ p_time <- autoplot(monthly_ts, wind_mw) +
 print(p_time)
 ggsave("results/figures/fig_time_plot.png", p_time, width = 7, height = 3.5)
 
+p_log <- autoplot(monthly_ts, log(wind_mw)) +
+  labs(y = "Log average wind generation", x = NULL) + theme_minimal()
+print(p_log)
+ggsave("results/figures/fig_log_time_plot.png", p_log, width = 7, height = 3.5)
+
 # 4b. Seasonal plot: one line per year, Jan-Dec
 p_season <- gg_season(monthly_ts, wind_mw) +
   labs(y = "Average wind generation (MW)", x = NULL) + theme_minimal()
@@ -314,13 +319,25 @@ cv_fc <- cv_fits %>%
 # 6d. Accuracy by model and horizon
 cv_acc <- cv_fc %>%
   accuracy(model_ts,
-           measures = list(RMSE = RMSE, MAE = MAE, MASE = MASE, Winkler95 = winkler_score),
+           measures = list(RMSE = RMSE, MAE = MAE, MASE = MASE),
            by = c(".model", "h")) %>%
   arrange(h, RMSE)
 
 print(cv_acc)
 write_csv(cv_acc, "results/tables/cv_accuracy.csv")
+# 6d-2. Interval coverage: share of actual values inside the 80% and 95% intervals
+coverage <- cv_fc %>%
+  hilo(level = c(80, 95)) %>%
+  unpack_hilo(c(`80%`, `95%`)) %>%
+  as_tibble() %>%
+  left_join(model_ts %>% as_tibble() %>% select(month, actual = wind_mw), by = "month") %>%
+  group_by(.model, h) %>%
+  summarise(cover80 = mean(actual >= `80%_lower` & actual <= `80%_upper`),   # target: 0.80
+            cover95 = mean(actual >= `95%_lower` & actual <= `95%_upper`),   # target: 0.95
+            .groups = "drop")
 
+print(coverage)
+write_csv(coverage, "results/tables/cv_coverage.csv")
 # 6e. Forecast errors for each model, origin and horizon
 cv_err <- cv_fc %>%
   as_tibble() %>%
