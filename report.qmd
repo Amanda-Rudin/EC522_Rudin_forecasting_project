@@ -1,0 +1,228 @@
+
+---
+title: "Forecasting Wind Generation on the BPA Grid"
+subtitle: "EC 522 Forecasting Project, Fall 2026"
+author: "Amanda Rudin"
+date: today
+format:
+  pdf:
+    number-sections: true
+    geometry: margin=1in
+    fontsize: 11pt
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+library(tidyverse); library(knitr)
+acc   <- read_csv("results/tables/cv_accuracy.csv")
+dm    <- read_csv("results/tables/dm_test.csv")
+fc    <- read_csv("results/tables/final_forecast.csv")
+coefs <- read_csv("results/tables/model_coefficients.csv")
+```
+
+# Executive summary {.unnumbered}
+
+<!-- WRITE THIS LAST. Max 1 page. Plain language, no jargon. Cover:
+- The problem: forecasting monthly wind generation on BPA's grid so a power operations planner can schedule backup hydro 1-6 months ahead
+- The forecast: ~581 MW in Nov 2026, ~470 MW in Jan 2027 (the winter low), ~970 MW in Apr 2027
+- How uncertain it is: 80% ranges e.g. Apr 2027 = 637-1,357 MW. Wind is weather-driven, so plan backup for the low end
+- The model, non-technically: ETS = tracks the current level and the usual seasonal pattern, giving more weight to recent months
+- Main caveats: (1) BPA wind fell ~half over 2017-2019 while capacity stayed flat, likely farms leaving BPA's grid; another shift like that would break the forecast; (2) ETS beat the simple "same month last year" benchmark but not by a statistically significant margin -->
+
+```{r}
+#| fig-cap: "Wind generation since 2019 and the forecast for Nov 2026 – Apr 2027 (shaded: 80% and 95% ranges)."
+#| out-width: "90%"
+include_graphics("results/figures/fig_final_forecast.png")
+```
+
+\newpage
+
+# The forecasting problem
+
+## Target Variable
+
+My target variable is the average monthly wind generation in the Bonneville Power Administration (BPA) grid area, in monthly average MW. In plain language, this is the amount of energy produced from wind in the BPA grid area. Alongside the series' own history, I looked at hydro generation, load, wind speed, natural gas prices, and installed wind capacity as potential predictors.
+
+## Who Wants the Forecast
+
+A specific decision-maker who might want this forecast would be a power operations planner for BPA. Bonneville Power Administration is a federal agency under the US Department of Energy that sells wholesale electricity from 31 federal dams along the Columbia and Snake rivers, as well as electricity from one nuclear power plant in Washington. While BPA doesn't directly make or sell wind power, it is still important to BPA for two reasons. The first is that wind power will need to travel on BPA's lines to get to its buyers, but, more importantly, BPA is in charge of balancing all electricity on their energy grid. Electricity is hard to store, so supply must equal demand at all times. When wind power supply swings, BPA must cover that imbalance, which is usually done by adjusting dam power. This forecast would help inform their decisions regarding how much backup hydro power to schedule 1-6 months out and how much power to buy and sell from and to other power grids.
+
+## Forecast Horizon
+
+My forecast horizons are 1, 3, and 6 months ahead. I averaged my data out to monthly frequency, so these horizons fit the frequency I will be working with. It's also a realistic horizon to be used, as decisions are likely made this far out regarding the power grid.
+
+
+# Data
+
+## Sources and cleaning
+
+BPA publishes a data set every year titled "Data for BPA Balancing Authority Total Load, Wind Gen, Wind Forecast, Solar Gen, Solar Forecast, Hydro, Thermal, and Net Interchange". This data is published on the BPA government site, and is public and free to use. The data spans from Jan 1st 2007 through November 5th 2026 and records data points every five minutes, resulting in 1878924 observations total. The units for this data set are MW, and it includes information on my target variable, along with hydro generation and load. I downloaded this data as 20 yearly files, combined them, averaged the data to monthly frequency, and removed November 2026 as it only contained 5 days of data. The data does not have any major gaps (beyond daylight savings time shifts), shown by every month having around 8,064 to 8,929 recordings, which is about 1/5 of the minutes per month (around 43,800). 
+
+Wind speed data comes from a dataset downloaded from the Iowa Environmental Mesonet, which includes hourly airport observations at stations across the country. I chose to utilize data from four stations near the Columbia Gorge wind farms (Pendleton, The Dalles, Walla Walla, and Yakima). I combined these four data frames and averaged them to monthly levels. The units of this data set are wind speed in knots, and the data I downloaded covers Jan 2007 through October 2026. This data set is public and free to use, and was downloaded from the IEM's website.
+
+Natural gas price data came from the US Energy Information Administration, downloaded on the FRED website. The specific data series used is the Henry Hub Natural Gas Spot Price (MHHNGSP). This data is public and free to download, and is published as the nominal US dollars per million British thermal units. The data I downloaded spanned from Jan 2007 till Oct 2026.
+
+My final data set was from the US Energy Information Administration. The data set used was the Form EIA-860M (October 2026 edition), Preliminary Monthly Electric Generator Inventory. This data set was used to gain information on installed wind capacity for the BPA grid. I used the Operating and Retired sheets for Oregon and Washington to identify wind generators coded to BPA's grid, and I built an approximation for monthly capacity by adding up the capacity of the individual generators. The units for this data set are the individual wind generators. This data set was public to use and free to dowload from the EIA site, and the data covers Jan 2007 through Oct 2026.
+
+## Data Transformations and Unusual Events 
+
+Energy production does drop after ~2017, this is not due to any data issues and likely caused by wind farms moving out of BPA's region or something similar.
+
+### Transformations
+
+When looking at a seasonal plot of wind generation, the seasonal swings got larger as the level increased. Logs make it so the swings are a steady percentage, so I chose to use the log of wind generation in my forecasting. Since my horizons are 1, 3, and 6 months, I chose to average my data to monthly averages for all data sources as 5-minute or hourly data is far too noisy for my forecast horizons. To ensure that each value used is actually known at the forecast origin, I lagged every predictor variable by 6 months, which is my largest horizon. The final transformation I made was to scale hydro, load, and capacity to GW from MW. At the MW level, the coefficients on these predictors were very small and therefore R could not compute standard errors to determine significance. Using GW as my units fixed this issue. 
+
+### Unusual Events
+
+COVID-19 did not need an adjustment since wind energy generation depends on weather and installed turbines, not economic activity. The time plot supports this as no shocks are visible in 2020. 
+
+In 2017 to 2019 yearly wind decreased from 1,114 MW to 652 MW. During this time, BPA grid capacity did not change. This could mean that farms switched away from BPA's grid, although this is not proven. The reasoning behind this assumption is that the BPA capacity data is based off of wind farms that are coded in BPA's grid today, so farms that switch away to different grids are missing from this data set entirely. This means that the capacity data wouldn't capture farms that were present on BPA's grid before 2017 and switched to a different grid after 2017. This leads me to believe that a likely reason for the decrease in wind MW is due to wind farms leaving the grid.
+
+To account for this drastic decline in the wind levels, I added two dummy variables to my dataset. One dummy variable was for wind MW between 2017 and 2018, while output was transitioning, and one dummy was for 2019 on, to capture the new level.
+
+
+## Exploratory analysis
+
+```{r}
+#| fig-cap: "Monthly average wind generation, BPA balancing authority, Jan 2007 – Oct 2026."
+#| out-width: "90%"
+include_graphics("results/figures/fig_time_plot.png")
+```
+
+Wind generation in MW grows steeply till around 2013, the flattens out. It decreases from around 2017 to 2019, and has stayed at that new lower level since.
+
+```{r}
+#| fig-cap: "Seasonal plot: each line is one year."
+#| out-width: "90%"
+include_graphics("results/figures/fig_seasonal.png")
+```
+
+The highest months for wind generation in MW are April through July, and lowest are September through January. The swings get larger as the level gets higher, which supports using logs.
+
+```{r}
+#| fig-cap: "STL decomposition into trend, seasonal and remainder components."
+#| out-width: "90%"
+include_graphics("results/figures/fig_stl.png")
+```
+
+The trend panel shows the increase in Wind MW through 2013, and the decline from 2017 through 2019. The seasonal panel shows a consistent yearly pattern.
+
+```{r}
+#| fig-cap: "Autocorrelation function of monthly wind generation."
+#| out-width: "90%"
+include_graphics("results/figures/fig_acf.png")
+```
+
+
+The ACF plot shows spikes at lags 12, 24, and 36. This is clear evidence of yearly seasonality, and supports seasonal naive being the natural benchmark. 
+
+# Predictor variables
+
+## Hydro Generation
+
+BPA balances swings in wind energy production using dams, so hydro and wind energy production are correlated. This data comes from my BPA files and is averaged to monthly levels.
+
+## Load
+
+Load is the amount of power the BPA grid needs (as the grid always needs to have supply equal demand), which directly influences how BPA uses its energy resources and how much wind energy it uses. 
+
+## Wind speed
+
+Wind turbine output is directly correlated to wind speed. 
+
+
+## Natural Gas Price
+
+Gas plants are a main competitor against wind energy. When gas is very cheap, its more attractive than wind for utilities companies. When gas is expensive, wind energy is more attractive. 
+
+## Installed Capacity
+
+Capacity is how many wind turbines exist. The amount of wind energy produced directly depends on the amount of wind turbines that are built.
+
+```{r}
+#| fig-cap: "Installed wind capacity: farms coded to BPA's grid vs all Oregon and Washington wind farms (EIA-860M)."
+#| out-width: "85%"
+include_graphics("results/figures/capacity_bpat_vs_orwa.png")
+```
+
+# Models
+
+## Seasonal Naive (benchmark)
+
+This model forecasts each month as the same month one year prior (the seasonal pattern is annual). I chose this model as the benchmark because wind generation is strongly seasonal.
+
+## ETS
+
+ETS forecasts using the trend and seasonal pattern, which are both updated over time. R selected ETS (A,N,A) meaning additive errors, no trend, and additive seasonality in logs. This model is useful here because it can adjust for new levels, like the level change in 2017-2019.
+
+##ARIMA
+
+ARIMA forecasts using differences, past values of the target variable, and past values of the errors. R chose ARIMA(0,1,3)(2,0,0)[12]. This means there are 2 seasonal autoregressive terms (uses the target variable one and two seasonal periods prior), 0 seasonal differences, 0 seasonal error lags. On top of this, there is 1 non-seasonal difference, 0 non-seasonal autoregressive terms, and 3 non-seasonal error lags. R chose this model as the model with the lowest AICc which balances both fit and complexity.
+
+## Dynamic Regression
+
+A dynamic regression is a normal regression with an added ARIMA model for the error terms. This model was chosen because it is a multivariate model so allows for more predictor variables (than a univariate model, like the above models, do) while at the same time allowing for the assumption that the error terms are correlated. Modelling the errors allows us to capture part of the previous misses, and use them to inform current forecasts.
+
+I used the log of wind on the left to account for the increase in the size of the swings as the level increases. On the right side, I have all of the predictor variables: hydro, load, wind speed, gas prices, capacity, all lagged by six months. The two dummy variables for 2017-2018, and 2019 on are also on the right side. For the ARIMA errors model R estimated it as ARIMA(1,0,0)(2,0,0)[12], meaning there are 2 seasonal autoregressive terms and 1 non-seasonal autoregressive term. There is no differencing and no MA terms.
+
+The coefficients that are statistically significant from the ARIMA model at the 95% confidence level are ar1 (first lag of the error term) with an estimate of 0.413, and sar1 (first seasonal lag of the error) with an estimate of 0.278. The coefficients that are statistically significant from the regression variables are hydro (in GW, only significant at 90% confidence) with an estimate of -0.023, wind speed (knots) at -0.077, capacity (in GW) with an estimate of 0.414, the transition dummy with an estimate of -0.273, and the post 2019 dummy with an estimate of -0.758.
+
+The coefficients that are not statistically significant at the 95% level are sar2 (from ARIMA, second seasonal lag of the error term), and load (in GW) with an estimate 0.067m gas prices (USD per million British thermal units) with an estimate of -0.007.
+
+
+
+# Evaluation
+
+<!-- Design: rolling 120-month window (why: BPA's wind changed so much that old data says little about today; 120 months keeps pre- and post-break data in every window). 52 forecast origins; evaluation period = last 20% of sample (Dec 2022 - Oct 2026, 47 months per horizon). Each window: fit all 4 models, forecast 1-6 ahead, keep h = 1, 3, 6 -->
+
+```{r}
+acc %>%
+  select(Model = .model, h, RMSE, MAE, MASE, Winkler95) %>%
+  kable(digits = c(0, 0, 0, 0, 2, 0),
+        caption = "Cross-validation accuracy by model and horizon (lower is better). Winkler95 scores the 95% intervals.")
+```
+
+<!-- Interpret: ETS best at every horizon on all metrics, incl. intervals. Dynreg 2nd at h=3,6 and beats benchmark: predictors add little once level + seasonality are known. ARIMA worse than SNAIVE at h=3,6. SNAIVE identical across h (always uses last year's same month). MASE < 1 for all -->
+
+```{r}
+dm %>%
+  kable(digits = c(0, 2, 3),
+        col.names = c("Horizon (months)", "DM statistic", "p-value"),
+        caption = "Diebold–Mariano test, ETS vs seasonal naive (squared-error loss). H1: ETS more accurate.")
+```
+
+<!-- Interpret: negative stat = ETS has smaller errors at every h, but not significant at 5% (p = 0.16, 0.10, 0.06); significant at 10% only at h=6. Low power with 47 evaluation months. Weak evidence ETS is better, strongest at 6 months -->
+
+# Final forecast
+
+<!-- Refit ETS on the full sample (238 months), forecast Nov 2026 - Apr 2027. Describe: winter low in Jan, rising into spring. Intervals wide and lopsided upward (logs; wind can't go below zero). What the planner should do with it -->
+
+```{r}
+fc %>%
+  select(Month = month, h, Forecast = forecast_mw, `80% low` = lo80, `80% high` = hi80,
+         `95% low` = lo95, `95% high` = hi95) %>%
+  kable(caption = "Final forecast of average wind generation (MW), with 80% and 95% prediction intervals.")
+```
+
+# Caveats
+
+<!-- - Another change in which farms are on BPA's grid would shift the level and the model wouldn't see it coming
+- EIA grid codes are current, so the capacity series can't capture farms leaving
+- ETS's advantage over the benchmark isn't statistically significant
+- Weather risk: intervals are wide by nature -->
+
+\newpage
+
+# Technical appendix {.unnumbered}
+
+<!-- Paste the report(final_fit) details (smoothing parameters) here in words or a table, plus anything extra -->
+
+```{r}
+coefs %>%
+  filter(.model == "dynreg") %>%
+  select(Term = term, Estimate = estimate, `Std. error` = std.error, `p-value` = p.value) %>%
+  kable(digits = 4, caption = "Dynamic regression coefficients (full sample). Hydro, load and capacity in GW.")
+```
